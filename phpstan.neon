@@ -3,6 +3,6 @@ parameters:
     paths:
         - src
     excludePaths:
-        - src/Command
+        - src/Cli/Command
     ignoreErrors:
         - '#Parameter \#1 .* of class .* constructor expects .*, null given#'
