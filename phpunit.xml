@@ -21,7 +21,7 @@
             <directory>src</directory>
         </include>
         <exclude>
-            <directory>src/Command</directory>
+            <directory>src/Cli/Command</directory>
         </exclude>
     </source>
 </phpunit>

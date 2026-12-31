@@ -5,7 +5,8 @@
 ## Requirements
 
 - PHP 8.4+
-- `webonyx/graphql-php` ^15.30
+- MonkeysLegion framework 2.4+ with MLC 3.3+, or the package's standalone container setup
+- `webonyx/graphql-php` ^15.32
 
 ## Installation
 
@@ -403,7 +404,7 @@ graphql:
 
 ### How Route Registration Works
 
-The `GraphQLProvider::register()` method is called automatically during application bootstrap (via the `monkeyslegion` extra in `composer.json`). Here's what happens:
+The framework discovers `GraphQLProvider` in both HTTP and CLI. It uses the framework's merged MLC configuration and registers routes only in containers with a route collection. Applications that build their own container can call `GraphQLProvider::registerStandalone($root, $builder)` and then `$provider->boot($container)` to initialize the facade and routes.
 
 ```php
 // This happens automatically — no manual setup needed.

@@ -2,8 +2,12 @@
 
 namespace MonkeysLegion\GraphQL\Provider;
 
-use MonkeysLegion\Core\Provider\ProviderInterface;
+use MonkeysLegion\Contracts\AbstractServiceProvider;
+use MonkeysLegion\Core\Attribute\Provider;
 use MonkeysLegion\DI\ContainerBuilder;
+use MonkeysLegion\Env\EnvManager;
+use MonkeysLegion\Env\Loaders\DotenvLoader;
+use MonkeysLegion\Env\Repositories\NativeEnvRepository;
 use MonkeysLegion\GraphQL\Builder\ArgumentBuilder;
 use MonkeysLegion\GraphQL\Builder\EnumBuilder;
 use MonkeysLegion\GraphQL\Builder\FieldBuilder;
@@ -13,7 +17,6 @@ use MonkeysLegion\GraphQL\Builder\TypeBuilder;
 use MonkeysLegion\GraphQL\Cache\SchemaCache;
 use MonkeysLegion\GraphQL\Cache\SchemaCacheWarmer;
 use MonkeysLegion\GraphQL\Config\GraphQLConfig;
-use MonkeysLegion\GraphQL\Context\GraphQLContext;
 use MonkeysLegion\GraphQL\Error\ErrorHandler;
 use MonkeysLegion\GraphQL\Executor\BatchExecutor;
 use MonkeysLegion\GraphQL\Executor\QueryExecutor;
@@ -32,6 +35,11 @@ use MonkeysLegion\GraphQL\Subscription\SubscriptionServer;
 use MonkeysLegion\GraphQL\Subscription\WsAuthenticator;
 use MonkeysLegion\GraphQL\Upload\UploadMiddleware;
 use MonkeysLegion\GraphQL\Validation\InputValidator;
+use MonkeysLegion\Mlc\Config;
+use MonkeysLegion\Mlc\Loader;
+use MonkeysLegion\Mlc\Parsers\MlcParser;
+use MonkeysLegion\Router\RouteCollection;
+use MonkeysLegion\Router\Router;
 use Psr\Container\ContainerInterface;
 use Psr\SimpleCache\CacheInterface;
 
@@ -41,52 +49,61 @@ use Psr\SimpleCache\CacheInterface;
  * Registers all GraphQL services, middleware, and commands into
  * the MonkeysLegion DI container.
  */
-final class GraphQLProvider implements ProviderInterface
+#[Provider]
+final class GraphQLProvider extends AbstractServiceProvider
 {
     /** @var object|null Logger instance (MonkeysLoggerInterface if available) */
     private static ?object $logger = null;
 
-    /**
-     * Register all GraphQL services.
-     *
-     * @param string           $root Application root path
-     * @param ContainerBuilder $c    DI container builder
-     *
-     * @return void
-     */
-    public static function register(string $root, ContainerBuilder $c): void
+    public function getDefinitions(): array
     {
-        // --- Configuration ---
-        $c->set(GraphQLConfig::class, static function () use ($root): GraphQLConfig {
-            $configDir = $root . '/config';
-            $data = [];
+        $builder = new ContainerBuilder();
+        self::define($builder, static fn(ContainerInterface $c): array => $c->has(Config::class)
+            ? $c->get(Config::class)->toArray()
+            : []);
 
-            if (is_dir($configDir) && class_exists(\MonkeysLegion\Mlc\Loader::class)) {
-                try {
-                    $loader = new \MonkeysLegion\Mlc\Loader(
-                        new \MonkeysLegion\Mlc\Parser(),
-                        $configDir,
-                    );
-                    $config = $loader->load(['graphql']);
+        return $builder->build()->getDefinitions();
+    }
 
-                    // MLC parser returns nested arrays; GraphQLConfig expects
-                    // flat dot-notation keys (e.g. 'graphql.security.max_depth').
-                    $data = self::flattenConfig($config->all());
-                } catch (\Throwable) {
-                    // Config file missing or parse error — use defaults
-                }
+    /** Register the routes after the framework's container has been built. */
+    public function register(): void
+    {
+        $this->boot(\MonkeysLegion\DI\Container::instance());
+    }
+
+    public function boot(ContainerInterface $container): void
+    {
+        $container->get('graphql.facade');
+        $container->get('graphql.routes');
+    }
+
+    /** Register services in an explicitly managed standalone container. */
+    public static function registerStandalone(string $root, ContainerBuilder $builder): void
+    {
+        self::define($builder, static function () use ($root): array {
+            if (!is_file($root . '/config/graphql.mlc')) {
+                return [];
             }
 
-            return new GraphQLConfig($data);
+            $env = new EnvManager(new DotenvLoader(), new NativeEnvRepository());
+            $loader = new Loader(new MlcParser($env, $root), $root . '/config');
+
+            return $loader->loadOne('graphql', useCache: false)->toArray();
         });
+    }
+
+    /** @param \Closure(ContainerInterface): array<string, mixed> $config */
+    private static function define(ContainerBuilder $c, \Closure $config): void
+    {
+        $c->set(GraphQLConfig::class, static fn(ContainerInterface $di): GraphQLConfig => new GraphQLConfig(
+            self::flattenConfig($config($di)),
+        ));
 
         // --- Scanner ---
         $c->set(AttributeScanner::class, static fn() => new AttributeScanner());
 
         // --- Builders ---
-        $c->set(ArgumentBuilder::class, static fn(ContainerInterface $di) => new ArgumentBuilder(
-            $di,
-        ));
+        $c->set(ArgumentBuilder::class, static fn() => new ArgumentBuilder());
         $c->set(EnumBuilder::class, static fn() => new EnumBuilder());
         $c->set(FieldBuilder::class, static fn(ContainerInterface $di) => new FieldBuilder(
             $di->get(ArgumentBuilder::class),
@@ -103,7 +120,6 @@ final class GraphQLProvider implements ProviderInterface
             $di->get(TypeBuilder::class),
             $di->get(EnumBuilder::class),
             $di->get(InputTypeBuilder::class),
-            $di->get(FieldBuilder::class),
             $di->get(ArgumentBuilder::class),
             $di,
         ));
@@ -212,11 +228,11 @@ final class GraphQLProvider implements ProviderInterface
 
         // --- Route Registration (monkeyslegion-router integration) ---
         $c->set('graphql.routes', static function (ContainerInterface $di): bool {
-            if (!$di->has(\MonkeysLegion\Router\Router::class)) {
+            if (!$di->has(RouteCollection::class)) {
                 return false;
             }
 
-            $router = $di->get(\MonkeysLegion\Router\Router::class);
+            $router = $di->get(Router::class);
             $config = $di->get(GraphQLConfig::class);
             $endpoint = $config->endpoint();
 

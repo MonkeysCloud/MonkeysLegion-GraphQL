@@ -1,6 +1,6 @@
 <?php declare(strict_types=1);
 
-namespace MonkeysLegion\GraphQL\Command;
+namespace MonkeysLegion\GraphQL\Cli\Command;
 
 use MonkeysLegion\Cli\Console\Attributes\Command as CommandAttr;
 use MonkeysLegion\Cli\Console\Command;
